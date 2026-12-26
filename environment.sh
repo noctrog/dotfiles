@@ -17,13 +17,14 @@ UV_TOOLS=(ruff ty)
 
 usage() {
     cat <<EOF
-Usage: $0 [install|update|install-ai|update-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme|theme-list|cleanup] [theme-name] [--with-ai|--without-ai|--no-ai] [--dry-run]
+Usage: $0 [install|update|install-ai|update-ai|sync-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme|theme-list|cleanup] [theme-name] [--with-ai|--without-ai|--no-ai] [--dry-run]
 
 Commands:
   install          Install the full development environment. This is the default.
   update           Update the full development environment.
-  install-ai       Install only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo).
-  update-ai        Update only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo).
+  install-ai       Install only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo, skills/rules).
+  update-ai        Update only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo, skills/rules).
+  sync-ai          Sync curated agent skills and global rules to Claude Code, Codex, and agy.
   update-helix     Update only Helix.
   update-hunkdiff  Update only hunkdiff.
   update-lazygit   Update only lazygit.
@@ -70,7 +71,7 @@ parse_args() {
                 usage
                 exit 0
                 ;;
-            install|update|install-ai|update-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme-list|cleanup)
+            install|update|install-ai|update-ai|sync-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme-list|cleanup)
                 if [ "$mode_set" -eq 1 ]; then
                     usage
                     exit 1
@@ -1371,12 +1372,91 @@ install_or_update_dev_tools() {
     configure_gh_git_credentials
 }
 
+link_agent_path() {
+    src="$1"
+    dst="$2"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "Would link $dst -> $src"
+        return
+    fi
+
+    mkdir -p "$(dirname "$dst")"
+
+    if [ -e "$dst" ] && [ ! -L "$dst" ]; then
+        backup="$dst.bak"
+        if [ -e "$backup" ]; then
+            backup="$dst.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        echo "Backing up existing $dst to $backup"
+        mv "$dst" "$backup"
+    fi
+
+    ln -sfn "$src" "$dst"
+}
+
+cleanup_stale_agent_skill_links() {
+    target_dir="$1"
+    skills_prefix="$DOTFILES_DIR/Agents/skills/"
+
+    [ -d "$target_dir" ] || return 0
+
+    for entry in "$target_dir"/*; do
+        [ -L "$entry" ] || continue
+        link_dest=$(readlink "$entry") || continue
+        case "$link_dest" in
+            "$skills_prefix"*)
+                if [ ! -e "$entry" ]; then
+                    run rm -f "$entry"
+                fi
+                ;;
+        esac
+    done
+}
+
+sync_agent_customizations() {
+    agents_dir="$DOTFILES_DIR/Agents"
+    rules_src="$agents_dir/RULES.md"
+    skills_src_dir="$agents_dir/skills"
+
+    echo "Syncing curated agent rules and skills"
+
+    if [ -f "$rules_src" ]; then
+        link_agent_path "$rules_src" "$HOME/.claude/CLAUDE.md"
+        link_agent_path "$rules_src" "$HOME/.codex/AGENTS.md"
+        link_agent_path "$rules_src" "$HOME/.gemini/config/AGENTS.md"
+    fi
+
+    skill_targets=(
+        "$HOME/.agents/skills"
+        "$HOME/.claude/skills"
+        "$HOME/.gemini/config/skills"
+    )
+
+    if [ -d "$skills_src_dir" ]; then
+        for skill_dir in "$skills_src_dir"/*; do
+            [ -d "$skill_dir" ] || continue
+            [ -f "$skill_dir/SKILL.md" ] || continue
+            skill_name="$(basename "$skill_dir")"
+
+            for target_dir in "${skill_targets[@]}"; do
+                link_agent_path "$skill_dir" "$target_dir/$skill_name"
+            done
+        done
+    fi
+
+    for target_dir in "${skill_targets[@]}"; do
+        cleanup_stale_agent_skill_links "$target_dir"
+    done
+}
+
 install_or_update_ai_tools() {
     install_or_update_nvm
     install_or_update_claude_code
     install_or_update_codex
     install_or_update_agy
     install_or_update_paseo
+    sync_agent_customizations
 }
 
 install_or_update_macos_apps() {
@@ -1408,6 +1488,9 @@ main() {
             ;;
         install-ai|update-ai)
             install_or_update_ai_tools
+            ;;
+        sync-ai)
+            sync_agent_customizations
             ;;
         update-helix)
             install_or_update_helix

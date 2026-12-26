@@ -38,6 +38,7 @@ The `ai` group installs everything locally into your user directories (no global
 - **Codex CLI** (`@openai/codex`) via `nvm` `npm`
 - **Antigravity CLI (`agy`)** into `~/.local/bin/agy` via the official native binary installer (not distributed on npm; auto-updates in the background)
 - **Paseo (`paseo.sh`)**: on macOS, installs/uses Paseo Desktop (`/Applications/Paseo.app`) via Homebrew cask and symlinks `~/.local/bin/paseo`; on Linux, installs `@getpaseo/cli` locally via `nvm` `npm`
+- **Curated agent rules & skills (`Agents/`)**: harness-agnostic engineering rules (`Agents/RULES.md`) and 9 workflow skills (`how`, `architect`, `blast-radius`, `interrogate`, `silent-failure-hunter`, `systematic-debugging`, `code-simplifier`, `unslop`, `verification-before-completion`), symlinked individually into Claude Code (`~/.claude/`), Codex (`~/.codex/` + `~/.agents/skills/`), and Antigravity (`~/.gemini/config/`) without touching Paseo's or other existing skills
 
 The `ai` group is enabled by default in `install` and `update`. You can opt out or manage it independently:
 
@@ -46,6 +47,7 @@ The `ai` group is enabled by default in `install` and `update`. You can opt out 
 ./environment.sh update --without-ai
 ./environment.sh install-ai             # opt in / install only the AI group
 ./environment.sh update-ai              # update only the AI group
+./environment.sh sync-ai                # re-sync only agent rules and skills
 ```
 
 ## Local overrides
