@@ -1,12 +1,25 @@
+[language-server.ty]
+command = "ty"
+args = ["server"]
+
+[language-server.ruff]
+command = "ruff"
+args = ["server"]
+
 [[language]]
-name = 'python'
+name = "python"
 auto-format = true
+language-servers = [
+  "ty",
+  { name = "ruff", except-features = ["completion"] },
+]
+formatter = { command = "ruff", args = ["format", "-"] }
 
 # Use the repository's .clang-format file when formatting C++ buffers.
 [[language]]
-name = 'cpp'
+name = "cpp"
 auto-format = true
-formatter = { command = 'clang-format', args = [
-  '--style=file',
-  '--assume-filename=%{buffer_name}',
+formatter = { command = "clang-format", args = [
+  "--style=file",
+  "--assume-filename=%{buffer_name}",
 ] }

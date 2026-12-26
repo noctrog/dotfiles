@@ -1,6 +1,6 @@
 # My personal dotfiles
 
-These are the configs for my programs: helix, starship, uv, hunkdiff, lazygit, Ghostty, cmux, worktree, ...
+These are the configs for my programs: helix, git, starship, uv, ruff, ty, hunkdiff, lazygit, fzf, jq, direnv, ripgrep, fd, bat, delta, Ghostty, worktree, ...
 
 The shared UI theme is managed by `environment.sh`. The default is Catppuccin Mocha.
 
@@ -13,17 +13,46 @@ git clone https://github.com/noctrog/dotfiles .dotfiles
 cd .dotfiles && ./environment.sh
 ```
 
-The installation sets up Rust, installs the CLI tools, downloads the latest Helix, hunkdiff, and lazygit binaries for the current platform, installs herdr, Claude Code, nvm with the latest Node.js LTS, and the Codex CLI (through npm), installs `gh` if it is missing and configures git to use it as the GitHub credential helper, and links the dotfiles with Tuckr. On macOS, it also installs Ghostty and cmux with Homebrew. It might take a few minutes.
+The installation sets up:
+- `uv` plus Python tooling (`ruff`, `ty`) for Helix
+- Rust and `cargo-binstall` (installing official crate release binaries where available, with `quick-install` disabled, and falling back to `cargo install --locked`) for `du-dust`, `zoxide`, `cargo-cache`, `viu`, `tuckr`, `worktree`, `ripgrep`, `fd-find`, `bat`, and `git-delta`
+- Prebuilt GitHub release binaries for Helix, hunkdiff, lazygit, fzf, jq, and direnv
+- `gh` (configuring `~/.gitconfig.local` to use it as the GitHub credential helper)
+- The `ai` tools group (enabled by default; opt out with `--without-ai`)
+- Ghostty via Homebrew on macOS
+- Dotfile symlinks via Tuckr (`git`, `helix`, `shell`, `starship`, plus `ghostty` on macOS)
 
-You can also run the install mode explicitly:
+You can also run the install mode explicitly, or opt out of the `ai` group:
 
 ```bash
 ./environment.sh install
+./environment.sh install --without-ai
 ```
 
-## Shell overrides
+## AI tools group
 
-`.bashrc` and `.zshrc` are symlinked directly from `Configs/shell/` and kept machine-independent. Put machine-specific paths or tool initializers (such as Homebrew SDKs or local CLI tools) in `~/.bashrc.local` or `~/.zshrc.local`; both files are sourced automatically when present.
+The `ai` group installs everything locally into your user directories (no global root/system npm installs):
+
+- **nvm + Node.js LTS (`npm`)** into `~/.nvm`
+- **Claude Code** (`@anthropic-ai/claude-code`) via `nvm` `npm`
+- **Codex CLI** (`@openai/codex`) via `nvm` `npm`
+- **Antigravity CLI (`agy`)** into `~/.local/bin/agy` via the official native binary installer (not distributed on npm; auto-updates in the background)
+- **Paseo (`paseo.sh`)**: on macOS, installs/uses Paseo Desktop (`/Applications/Paseo.app`) via Homebrew cask and symlinks `~/.local/bin/paseo`; on Linux, installs `@getpaseo/cli` locally via `nvm` `npm`
+
+The `ai` group is enabled by default in `install` and `update`. You can opt out or manage it independently:
+
+```bash
+./environment.sh install --without-ai   # or --no-ai / WITH_AI=0
+./environment.sh update --without-ai
+./environment.sh install-ai             # opt in / install only the AI group
+./environment.sh update-ai              # update only the AI group
+```
+
+## Local overrides
+
+`.bashrc`, `.zshrc`, and `.gitconfig` are symlinked directly from `Configs/` and kept machine-independent:
+- Put machine-specific shell paths or initializers in `~/.bashrc.local` or `~/.zshrc.local` (sourced automatically when present).
+- Put personal git identity (`[user]`) and machine-specific git settings/credentials in `~/.gitconfig.local` (included automatically by `.gitconfig`).
 
 ## Updating
 
@@ -33,23 +62,26 @@ To update the installed tools later, run:
 cd .dotfiles && ./environment.sh update
 ```
 
-The update mode refreshes Rust, cargo-installed tools, Starship, the latest Helix release, the latest hunkdiff release, the latest lazygit release, herdr, Claude Code, nvm, Node.js LTS, and the Codex CLI. On macOS, it also upgrades the Ghostty and cmux Homebrew casks.
+The update mode refreshes `uv` and Python tools, Rust and cargo-installed tools, Starship, the prebuilt binary tools, and the `ai` tools group (unless `--without-ai` is passed). On macOS, it also upgrades the Ghostty Homebrew cask.
 
-Individual binary tools can be updated separately:
+Individual tools and groups can be updated separately:
 
 ```bash
+./environment.sh update-ai
 ./environment.sh update-helix
 ./environment.sh update-hunkdiff
 ./environment.sh update-lazygit
+./environment.sh update-fzf
+./environment.sh update-jq
+./environment.sh update-direnv
 ./environment.sh update-ghostty
-./environment.sh update-cmux
 ```
 
-Ghostty and cmux are macOS-only in this script. cmux uses the `manaflow-ai/cmux` Homebrew tap before installing the `cmux` cask. The cmux CLI is linked into `~/.local/bin/cmux` when the app provides it.
+Ghostty is macOS-only in this script.
 
 ## Themes
 
-Set a shared theme across Ghostty, cmux, Helix, and Starship:
+Set a shared theme across Ghostty, Helix, and Starship:
 
 ```bash
 ./environment.sh theme catppuccin-mocha
@@ -61,7 +93,7 @@ Supported themes:
 ./environment.sh theme-list
 ```
 
-The current theme is recorded in `.theme`, so future `install` and `update` runs keep using the selected theme. cmux shares the Ghostty config.
+The current theme is recorded in `.theme`, so future `install` and `update` runs keep using the selected theme.
 
 ## Other commands
 
@@ -71,7 +103,7 @@ Preview an install or update without changing files:
 ./environment.sh update --dry-run
 ```
 
-Remove old extracted Helix, hunkdiff, lazygit, and Linux `gh` versions while keeping the recorded current versions:
+Remove old extracted Helix, hunkdiff, lazygit, fzf, jq, direnv, and Linux `gh` versions while keeping the recorded current versions:
 
 ```bash
 ./environment.sh cleanup
