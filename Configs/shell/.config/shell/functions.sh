@@ -7,7 +7,7 @@ wt-pr() {
         return 2
     fi
 
-    pr_number="$1"
+    local pr_number="$1"
 
     git fetch origin "pull/$pr_number/head:pr/$pr_number" &&
         worktree create "pr-$pr_number" "pr/$pr_number" &&

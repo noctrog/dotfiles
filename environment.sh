@@ -11,19 +11,19 @@ DOTFILES_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 THEME_FILE="$DOTFILES_DIR/.theme"
 DEFAULT_THEME="catppuccin-mocha"
 VERSION_DIR="$HOME/.local/share/.dotfiles-tool-versions"
-CARGO_PACKAGES=(du-dust zoxide zellij cargo-cache viu tuckr worktree)
+CARGO_PACKAGES=(du-dust zoxide cargo-cache viu tuckr worktree)
 CARGO_UPDATE_RUSTFLAGS="--cfg=rustix_use_libc"
 
 usage() {
     cat <<EOF
-Usage: $0 [install|update|update-neovim|update-helix|update-hunkdiff|update-ghostty|update-cmux|theme|theme-list|cleanup] [theme-name] [--dry-run]
+Usage: $0 [install|update|update-helix|update-hunkdiff|update-lazygit|update-ghostty|update-cmux|theme|theme-list|cleanup] [theme-name] [--dry-run]
 
 Commands:
   install          Install the full development environment. This is the default.
   update           Update the full development environment.
-  update-neovim    Update only Neovim.
   update-helix     Update only Helix.
   update-hunkdiff  Update only hunkdiff.
+  update-lazygit   Update only lazygit.
   update-ghostty   Update only Ghostty on macOS.
   update-cmux      Update only cmux on macOS.
   theme NAME       Set the shared UI theme and sync dotfiles.
@@ -56,7 +56,7 @@ parse_args() {
                 usage
                 exit 0
                 ;;
-            install|update|update-neovim|update-helix|update-hunkdiff|update-ghostty|update-cmux|theme-list|cleanup)
+            install|update|update-helix|update-hunkdiff|update-lazygit|update-ghostty|update-cmux|theme-list|cleanup)
                 if [ "$mode_set" -eq 1 ]; then
                     usage
                     exit 1
@@ -116,6 +116,21 @@ run_with_rustflags() {
 
 ensure_local_dirs() {
     run mkdir -p "$HOME/.local/bin" "$HOME/.local/share" "$VERSION_DIR"
+}
+
+ensure_dotfile_target_dirs() {
+    run mkdir -p "$HOME/.config" "$HOME/.local/bin"
+}
+
+is_managed_by_dotfiles() {
+    target="$1"
+    [ -L "$target" ] || return 1
+
+    link_dest=$(readlink "$target") || return 1
+    case "$link_dest" in
+        "$DOTFILES_DIR"/*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 append_line_once() {
@@ -213,19 +228,6 @@ theme_starship_palette() {
     esac
 }
 
-write_managed_file() {
-    file="$1"
-
-    if [ "$DRY_RUN" -eq 1 ]; then
-        echo "Would write $file"
-        cat >/dev/null
-        return
-    fi
-
-    mkdir -p "$(dirname "$file")"
-    cat > "$file"
-}
-
 replace_toml_value() {
     file="$1"
     key="$2"
@@ -237,22 +239,33 @@ replace_toml_value() {
         return
     fi
 
+    mkdir -p "$(dirname "$file")"
+    touch "$file"
+
     tmp_file="$(mktemp)"
-    awk -v key="$key" -v value="$value" -v quote="$quote" '
-        BEGIN { done = 0 }
+    if awk -v key="$key" -v value="$value" -v quote="$quote" '
+        BEGIN { done = 0; lines = 0 }
         $0 ~ "^" key " = " && done == 0 {
-            print key " = " quote value quote
+            buf[++lines] = key " = " quote value quote
             done = 1
             next
         }
-        { print }
+        { buf[++lines] = $0 }
         END {
             if (done == 0) {
                 print key " = " quote value quote
             }
+            for (i = 1; i <= lines; i++) {
+                print buf[i]
+            }
         }
-    ' "$file" > "$tmp_file"
-    mv "$tmp_file" "$file"
+    ' "$file" > "$tmp_file"; then
+        cat "$tmp_file" > "$file"
+        rm -f "$tmp_file"
+    else
+        rm -f "$tmp_file"
+        return 1
+    fi
 }
 
 replace_config_value() {
@@ -269,7 +282,7 @@ replace_config_value() {
     touch "$file"
 
     tmp_file="$(mktemp)"
-    awk -v key="$key" -v value="$value" '
+    if awk -v key="$key" -v value="$value" '
         $0 ~ "^" key " *= " && done == 0 {
             print key " = " value
             done = 1
@@ -284,337 +297,13 @@ replace_config_value() {
                 print key " = " value
             }
         }
-    ' "$file" > "$tmp_file"
-    mv "$tmp_file" "$file"
-}
-
-replace_managed_block() {
-    file="$1"
-    begin_marker="$2"
-    end_marker="$3"
-    content="$4"
-
-    if [ "$DRY_RUN" -eq 1 ]; then
-        echo "Would update managed block in $file"
-        return
+    ' "$file" > "$tmp_file"; then
+        cat "$tmp_file" > "$file"
+        rm -f "$tmp_file"
+    else
+        rm -f "$tmp_file"
+        return 1
     fi
-
-    mkdir -p "$(dirname "$file")"
-    touch "$file"
-
-    content_file="$(mktemp)"
-    tmp_file="$(mktemp)"
-    printf '%s\n' "$content" > "$content_file"
-
-    awk -v begin="$begin_marker" -v end="$end_marker" -v content_file="$content_file" '
-        function print_content() {
-            while ((getline line < content_file) > 0) {
-                print line
-            }
-            close(content_file)
-        }
-        $0 == begin {
-            print begin
-            print_content()
-            in_block = 1
-            found = 1
-            next
-        }
-        $0 == end {
-            print end
-            in_block = 0
-            next
-        }
-        in_block != 1 {
-            print
-        }
-        END {
-            if (found != 1) {
-                print ""
-                print begin
-                print_content()
-                print end
-            }
-        }
-    ' "$file" > "$tmp_file"
-    mv "$tmp_file" "$file"
-    rm -f "$content_file"
-}
-
-zellij_themes_block() {
-    cat <<'EOF'
-themes {
-    catppuccin-mocha {
-        fg 205 214 244
-        bg 30 30 46
-        black 24 24 37
-        red 243 139 168
-        green 166 227 161
-        yellow 249 226 175
-        blue 137 180 250
-        magenta 245 194 231
-        cyan 137 220 235
-        white 205 214 244
-        orange 250 179 135
-    }
-    gruvbox-dark {
-        fg 235 219 178
-        bg 40 40 40
-        black 40 40 40
-        red 204 36 29
-        green 152 151 26
-        yellow 215 153 33
-        blue 69 133 136
-        magenta 177 98 134
-        cyan 104 157 106
-        white 235 219 178
-        orange 214 93 14
-    }
-    gruvbox-light {
-        fg 60 56 54
-        bg 251 241 199
-        black 40 40 40
-        red 204 36 29
-        green 152 151 26
-        yellow 215 153 33
-        blue 69 133 136
-        magenta 177 98 134
-        cyan 104 157 106
-        white 251 241 199
-        orange 214 93 14
-    }
-    tokyonight-dark {
-        fg 192 202 245
-        bg 26 27 38
-        black 21 22 30
-        red 247 118 142
-        green 158 206 106
-        yellow 224 175 104
-        blue 122 162 247
-        magenta 187 154 247
-        cyan 125 207 255
-        white 192 202 245
-        orange 255 158 100
-    }
-}
-EOF
-}
-
-zathura_theme_block() {
-    case "$1" in
-        catppuccin-mocha)
-            name="Catppuccin Mocha"
-            bg="#1e1e2e"
-            fg="#cdd6f4"
-            error="#f38ba8"
-            warning="#fab387"
-            highlight="#f9e2af"
-            active="#89b4fa"
-            surface="#45475a"
-            mantle="#181825"
-            ;;
-        gruvbox-dark)
-            name="Gruvbox Dark"
-            bg="#282828"
-            fg="#ebdbb2"
-            error="#cc241d"
-            warning="#d65d0e"
-            highlight="#d79921"
-            active="#458588"
-            surface="#3c3836"
-            mantle="#1d2021"
-            ;;
-        gruvbox-light)
-            name="Gruvbox Light"
-            bg="#fbf1c7"
-            fg="#3c3836"
-            error="#cc241d"
-            warning="#d65d0e"
-            highlight="#d79921"
-            active="#458588"
-            surface="#ebdbb2"
-            mantle="#f2e5bc"
-            ;;
-        tokyonight-dark)
-            name="TokyoNight Dark"
-            bg="#1a1b26"
-            fg="#c0caf5"
-            error="#f7768e"
-            warning="#ff9e64"
-            highlight="#e0af68"
-            active="#7aa2f7"
-            surface="#292e42"
-            mantle="#16161e"
-            ;;
-    esac
-
-    cat <<EOF
-# $name
-set notification-error-bg       "$error"
-set notification-error-fg       "$bg"
-set notification-warning-bg     "$warning"
-set notification-warning-fg     "$bg"
-set notification-bg             "$bg"
-set notification-fg             "$fg"
-
-set completion-bg               "$bg"
-set completion-fg               "$fg"
-set completion-group-bg         "$bg"
-set completion-group-fg         "$active"
-set completion-highlight-bg     "$surface"
-set completion-highlight-fg     "$fg"
-
-set index-bg                    "$bg"
-set index-fg                    "$fg"
-set index-active-bg             "$surface"
-set index-active-fg             "$fg"
-
-set inputbar-bg                 "$bg"
-set inputbar-fg                 "$fg"
-set statusbar-bg                "$mantle"
-set statusbar-fg                "$fg"
-
-set highlight-color             "$highlight"
-set highlight-active-color      "$active"
-
-set default-bg                  "$bg"
-set default-fg                  "$fg"
-
-set render-loading              true
-set render-loading-fg           "$bg"
-set render-loading-bg           "$fg"
-
-set recolor-lightcolor          "$bg"
-set recolor-darkcolor           "$fg"
-EOF
-}
-
-neovim_theme_module() {
-    case "$1" in
-        catppuccin-mocha)
-            cat <<'EOF'
-local M = {}
-
-M.lazy_spec = {
-	"catppuccin/nvim",
-	name = "catppuccin",
-	priority = 1000,
-	config = function()
-		require("catppuccin").setup({
-			flavour = "mocha",
-			term_colors = true,
-			integrations = {
-				cmp = true,
-				gitsigns = true,
-				mason = true,
-				telescope = true,
-				treesitter = true,
-				which_key = true,
-			},
-		})
-
-		vim.cmd.colorscheme("catppuccin-mocha")
-	end,
-}
-
-function M.use_packer(use)
-	use({
-		"catppuccin/nvim",
-		as = "catppuccin",
-		config = function()
-			require("catppuccin").setup({
-				flavour = "mocha",
-				term_colors = true,
-			})
-			vim.cmd.colorscheme("catppuccin-mocha")
-		end,
-	})
-end
-
-return M
-EOF
-            ;;
-        gruvbox-dark)
-            cat <<'EOF'
-local M = {}
-
-local function apply()
-	vim.o.background = "dark"
-	require("gruvbox").setup({ contrast = "soft" })
-	vim.cmd.colorscheme("gruvbox")
-end
-
-M.lazy_spec = {
-	"ellisonleao/gruvbox.nvim",
-	priority = 1000,
-	config = apply,
-}
-
-function M.use_packer(use)
-	use({
-		"ellisonleao/gruvbox.nvim",
-		config = apply,
-	})
-end
-
-return M
-EOF
-            ;;
-        gruvbox-light)
-            cat <<'EOF'
-local M = {}
-
-local function apply()
-	vim.o.background = "light"
-	require("gruvbox").setup({ contrast = "soft" })
-	vim.cmd.colorscheme("gruvbox")
-end
-
-M.lazy_spec = {
-	"ellisonleao/gruvbox.nvim",
-	priority = 1000,
-	config = apply,
-}
-
-function M.use_packer(use)
-	use({
-		"ellisonleao/gruvbox.nvim",
-		config = apply,
-	})
-end
-
-return M
-EOF
-            ;;
-        tokyonight-dark)
-            cat <<'EOF'
-local M = {}
-
-local function apply()
-	require("tokyonight").setup({
-		style = "night",
-		terminal_colors = true,
-	})
-	vim.cmd.colorscheme("tokyonight-night")
-end
-
-M.lazy_spec = {
-	"folke/tokyonight.nvim",
-	priority = 1000,
-	config = apply,
-}
-
-function M.use_packer(use)
-	use({
-		"folke/tokyonight.nvim",
-		config = apply,
-	})
-end
-
-return M
-EOF
-            ;;
-    esac
 }
 
 apply_theme() {
@@ -641,30 +330,38 @@ apply_theme() {
 
     replace_toml_value "$DOTFILES_DIR/Configs/helix/.config/helix/config.toml" "theme" "$helix_theme" '"'
     replace_toml_value "$DOTFILES_DIR/Configs/starship/.config/starship.toml" "palette" "$starship_palette" "'"
-
     replace_config_value "$DOTFILES_DIR/Configs/ghostty/.config/ghostty/config" "theme" "$ghostty_theme"
-
-    neovim_theme_module "$theme" | write_managed_file "$DOTFILES_DIR/Configs/neovim/.config/nvim/lua/theme.lua"
-
-    zellij_block="$(zellij_themes_block)"
-    zellij_selected="theme \"$theme\""
-
-    replace_managed_block "$DOTFILES_DIR/Configs/zellij/.config/zellij/config.kdl" "// BEGIN DOTFILES THEMES" "// END DOTFILES THEMES" "$zellij_block"
-    replace_managed_block "$DOTFILES_DIR/Configs/zellij/.config/zellij/config.kdl" "// BEGIN DOTFILES SELECTED THEME" "// END DOTFILES SELECTED THEME" "$zellij_selected"
-    replace_managed_block "$DOTFILES_DIR/Configs/programs/.config/zellij/config.kdl" "// BEGIN DOTFILES THEMES" "// END DOTFILES THEMES" "$zellij_block"
-    replace_managed_block "$DOTFILES_DIR/Configs/programs/.config/zellij/config.kdl" "// BEGIN DOTFILES SELECTED THEME" "// END DOTFILES SELECTED THEME" "$zellij_selected"
-
-    zathura_block="$(zathura_theme_block "$theme")"
-    replace_managed_block "$DOTFILES_DIR/Configs/programs/.config/zathura/zathurarc" "# BEGIN DOTFILES THEME" "# END DOTFILES THEME" "$zathura_block"
 }
 
 github_latest_tag() {
     repo="$1"
 
-    response=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest") || {
-        echo "Unable to fetch latest release metadata for $repo" >&2
-        return 1
-    }
+    # Resolve /releases/latest redirect first to avoid unauthenticated GitHub API rate limits.
+    effective_url=$(curl -fsSL -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest" 2>/dev/null) || effective_url=""
+    case "$effective_url" in
+        */releases/tag/*)
+            tag="${effective_url##*/releases/tag/}"
+            tag="${tag%%\?*}"
+            tag="${tag%%#*}"
+            if [ -n "$tag" ]; then
+                echo "$tag"
+                return 0
+            fi
+            ;;
+    esac
+
+    # Fallback to the GitHub API (authenticated when GITHUB_TOKEN is set).
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+        response=$(curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" "https://api.github.com/repos/$repo/releases/latest") || {
+            echo "Unable to fetch latest release metadata for $repo" >&2
+            return 1
+        }
+    else
+        response=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest") || {
+            echo "Unable to fetch latest release metadata for $repo" >&2
+            return 1
+        }
+    fi
 
     tag=$(printf '%s\n' "$response" \
         | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' \
@@ -680,28 +377,45 @@ github_latest_tag() {
 
 download_and_extract_archive() {
     url="$1"
-    download_path="$2"
-    extract_path="$3"
-    compression="$4"
+    extract_path="$2"
+    compression="$3"
 
     ensure_local_dirs
 
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "Would download: $url"
-        echo "Would extract $download_path into $extract_path"
+        echo "Would extract archive into $extract_path"
         return
     fi
 
-    curl -L --progress-bar -o "$download_path" "$url"
+    download_path="$(mktemp)"
+    if ! curl -fL --progress-bar -o "$download_path" "$url"; then
+        rm -f "$download_path"
+        echo "Failed to download: $url" >&2
+        return 1
+    fi
 
     case "$compression" in
-        gz) tar xzf "$download_path" -C "$extract_path" ;;
-        xz) tar xJf "$download_path" -C "$extract_path" ;;
+        gz)
+            if ! tar xzf "$download_path" -C "$extract_path"; then
+                rm -f "$download_path"
+                return 1
+            fi
+            ;;
+        xz)
+            if ! tar xJf "$download_path" -C "$extract_path"; then
+                rm -f "$download_path"
+                return 1
+            fi
+            ;;
         *)
-            echo "Unsupported archive compression: $compression"
-            exit 1
+            rm -f "$download_path"
+            echo "Unsupported archive compression: $compression" >&2
+            return 1
             ;;
     esac
+
+    rm -f "$download_path"
 }
 
 cleanup_matching_dirs() {
@@ -719,14 +433,6 @@ cleanup_matching_dirs() {
 
         run rm -rf "$dir"
     done
-}
-
-get_arch() {
-    case "$(uname -m)" in
-        x86_64) echo "x86_64" ;;
-        arm64|aarch64) echo "arm64" ;;
-        *) echo "unsupported" ;;
-    esac
 }
 
 get_os() {
@@ -761,6 +467,30 @@ get_hunkdiff_os() {
     esac
 }
 
+get_lazygit_arch() {
+    case "$(uname -m)" in
+        x86_64) echo "x86_64" ;;
+        arm64|aarch64) echo "arm64" ;;
+        *) echo "unsupported" ;;
+    esac
+}
+
+get_lazygit_os() {
+    case "$(uname -s)" in
+        Linux) echo "linux" ;;
+        Darwin) echo "darwin" ;;
+        *) echo "unsupported" ;;
+    esac
+}
+
+get_gh_arch() {
+    case "$(uname -m)" in
+        x86_64) echo "amd64" ;;
+        arm64|aarch64) echo "arm64" ;;
+        *) echo "unsupported" ;;
+    esac
+}
+
 require_supported_platform() {
     tool="$1"
     os="$2"
@@ -782,7 +512,7 @@ ensure_homebrew() {
     fi
 
     if ! command -v brew >/dev/null 2>&1; then
-        echo "Homebrew is required to install Ghostty and cmux on macOS."
+        echo "Homebrew is required to install macOS apps and packages."
         echo "Install Homebrew first: https://brew.sh/"
         exit 1
     fi
@@ -907,10 +637,7 @@ install_or_update_rust_programs() {
     fi
 
     if command -v cargo-install-update >/dev/null 2>&1; then
-        for package in "${CARGO_PACKAGES[@]}"; do
-            cargo install-update "$package"
-        done
-
+        cargo install-update "${CARGO_PACKAGES[@]}"
         run_with_rustflags "$CARGO_UPDATE_RUSTFLAGS" cargo install-update cargo-update
     fi
 
@@ -925,39 +652,7 @@ install_or_update_starship() {
         return
     fi
 
-    curl -sS https://starship.rs/install.sh | sh -s -- -b "$HOME/.local/bin" -y
-}
-
-install_or_update_neovim() {
-    arch=$(get_arch)
-    os=$(get_os)
-    require_supported_platform "Neovim" "$os" "$arch"
-
-    if [ "$DRY_RUN" -eq 1 ]; then
-        echo "Would fetch latest Neovim release from neovim/neovim"
-        echo "Would download: https://github.com/neovim/neovim/releases/download/<latest>/nvim-${os}-${arch}.tar.gz"
-        echo "Would install Neovim into $HOME/.local/share/nvim-$os-$arch"
-        echo "Would link $HOME/.local/bin/nvim"
-        return
-    fi
-
-    neovim_version=$(github_latest_tag "neovim/neovim")
-    current_version=$(installed_version "neovim")
-    install_dir="$HOME/.local/share/nvim-$os-$arch"
-
-    if [ "$current_version" = "$neovim_version" ] && [ -x "$HOME/.local/bin/nvim" ]; then
-        echo "Neovim already up to date: $neovim_version"
-        return
-    fi
-
-    download_path="/tmp/nvim-${os}-${arch}.tar.gz"
-    extract_path="$HOME/.local/share"
-    url="https://github.com/neovim/neovim/releases/download/$neovim_version/nvim-${os}-${arch}.tar.gz"
-
-    run rm -rf "$install_dir"
-    download_and_extract_archive "$url" "$download_path" "$extract_path" "gz"
-    run ln -sf "$install_dir/bin/nvim" "$HOME/.local/bin/nvim"
-    write_installed_version "neovim" "$neovim_version"
+    curl -fsSL https://starship.rs/install.sh | sh -s -- -b "$HOME/.local/bin" -y
 }
 
 install_or_update_helix() {
@@ -975,31 +670,37 @@ install_or_update_helix() {
 
     helix_version=$(github_latest_tag "helix-editor/helix")
     current_version=$(installed_version "helix")
-    install_dir="$HOME/.local/share/helix-$helix_version-$arch-$os"
+    archive_base="helix-${helix_version}-${arch}-${os}"
+    extract_path="$HOME/.local/share"
+    install_dir="$extract_path/$archive_base"
 
     if [ "$current_version" = "$helix_version" ] && [ -x "$HOME/.local/bin/hx" ]; then
         echo "Helix already up to date: $helix_version"
         return
     fi
 
-    archive_name="helix-${helix_version}-${arch}-${os}.tar.xz"
-    download_path="/tmp/$archive_name"
-    extract_path="$HOME/.local/share"
+    archive_name="$archive_base.tar.xz"
     url="https://github.com/helix-editor/helix/releases/download/$helix_version/$archive_name"
 
-    download_and_extract_archive "$url" "$download_path" "$extract_path" "xz"
+    ensure_local_dirs
+    staging_dir="$(mktemp -d "$extract_path/.helix-stage.XXXXXX")"
+    if ! download_and_extract_archive "$url" "$staging_dir" "xz" || [ ! -x "$staging_dir/$archive_base/hx" ]; then
+        rm -rf "$staging_dir"
+        echo "Failed to stage Helix $helix_version" >&2
+        return 1
+    fi
 
-    run rm -f "$HOME/.local/bin/hx"
-    if [ "$DRY_RUN" -eq 1 ]; then
-        echo "Would write wrapper: $HOME/.local/bin/hx"
-    else
-        cat > "$HOME/.local/bin/hx" <<EOF
+    rm -rf "$install_dir"
+    mv "$staging_dir/$archive_base" "$install_dir"
+    rm -rf "$staging_dir"
+
+    rm -f "$HOME/.local/bin/hx"
+    cat > "$HOME/.local/bin/hx" <<EOF
 #!/bin/sh
 export HELIX_RUNTIME="$install_dir/runtime"
 exec "$install_dir/hx" "\$@"
 EOF
-        chmod +x "$HOME/.local/bin/hx"
-    fi
+    chmod +x "$HOME/.local/bin/hx"
 
     cleanup_matching_dirs "$extract_path" "helix-*-$arch-$os" "$install_dir"
     write_installed_version "helix" "$helix_version"
@@ -1022,7 +723,6 @@ install_or_update_hunkdiff() {
     current_version=$(installed_version "hunkdiff")
     archive_base="hunkdiff-${os}-${arch}"
     extract_path="$HOME/.local/share"
-    extracted_dir="$extract_path/$archive_base"
     install_dir="$extract_path/hunkdiff-$hunkdiff_version-$os-$arch"
 
     if [ "$current_version" = "$hunkdiff_version" ] && [ -x "$HOME/.local/bin/hunk" ]; then
@@ -1031,26 +731,71 @@ install_or_update_hunkdiff() {
     fi
 
     archive_name="$archive_base.tar.gz"
-    download_path="/tmp/$archive_name"
     url="https://github.com/modem-dev/hunk/releases/download/$hunkdiff_version/$archive_name"
 
-    run rm -rf "$extracted_dir" "$install_dir"
-    download_and_extract_archive "$url" "$download_path" "$extract_path" "gz"
-    run mv "$extracted_dir" "$install_dir"
-    run chmod +x "$install_dir/hunk"
-    run ln -sf "$install_dir/hunk" "$HOME/.local/bin/hunk"
-    run ln -sf "$install_dir/hunk" "$HOME/.local/bin/hunkdiff"
+    ensure_local_dirs
+    staging_dir="$(mktemp -d "$extract_path/.hunkdiff-stage.XXXXXX")"
+    if ! download_and_extract_archive "$url" "$staging_dir" "gz" || [ ! -f "$staging_dir/$archive_base/hunk" ]; then
+        rm -rf "$staging_dir"
+        echo "Failed to stage hunkdiff $hunkdiff_version" >&2
+        return 1
+    fi
+
+    rm -rf "$install_dir"
+    mv "$staging_dir/$archive_base" "$install_dir"
+    rm -rf "$staging_dir"
+
+    chmod +x "$install_dir/hunk"
+    ln -sf "$install_dir/hunk" "$HOME/.local/bin/hunk"
+    ln -sf "$install_dir/hunk" "$HOME/.local/bin/hunkdiff"
 
     cleanup_matching_dirs "$extract_path" "hunkdiff-*-$os-$arch" "$install_dir"
     write_installed_version "hunkdiff" "$hunkdiff_version"
 }
 
-get_gh_arch() {
-    case "$(uname -m)" in
-        x86_64) echo "amd64" ;;
-        arm64|aarch64) echo "arm64" ;;
-        *) echo "unsupported" ;;
-    esac
+install_or_update_lazygit() {
+    arch=$(get_lazygit_arch)
+    os=$(get_lazygit_os)
+    require_supported_platform "lazygit" "$os" "$arch"
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "Would fetch latest lazygit release from jesseduffield/lazygit"
+        echo "Would download: https://github.com/jesseduffield/lazygit/releases/download/<latest>/lazygit_<version>_${os}_${arch}.tar.gz"
+        echo "Would install lazygit into $HOME/.local/share/lazygit-<latest>-$os-$arch"
+        echo "Would link $HOME/.local/bin/lazygit"
+        return
+    fi
+
+    lazygit_tag=$(github_latest_tag "jesseduffield/lazygit")
+    lazygit_version="${lazygit_tag#v}"
+    current_version=$(installed_version "lazygit")
+    extract_path="$HOME/.local/share"
+    install_dir="$extract_path/lazygit-$lazygit_tag-$os-$arch"
+
+    if [ "$current_version" = "$lazygit_tag" ] && [ -x "$HOME/.local/bin/lazygit" ]; then
+        echo "lazygit already up to date: $lazygit_tag"
+        return
+    fi
+
+    archive_name="lazygit_${lazygit_version}_${os}_${arch}.tar.gz"
+    url="https://github.com/jesseduffield/lazygit/releases/download/$lazygit_tag/$archive_name"
+
+    ensure_local_dirs
+    staging_dir="$(mktemp -d "$extract_path/.lazygit-stage.XXXXXX")"
+    if ! download_and_extract_archive "$url" "$staging_dir" "gz" || [ ! -f "$staging_dir/lazygit" ]; then
+        rm -rf "$staging_dir"
+        echo "Failed to stage lazygit $lazygit_tag" >&2
+        return 1
+    fi
+
+    chmod +x "$staging_dir/lazygit"
+    rm -rf "$install_dir"
+    mv "$staging_dir" "$install_dir"
+
+    ln -sf "$install_dir/lazygit" "$HOME/.local/bin/lazygit"
+
+    cleanup_matching_dirs "$extract_path" "lazygit-*-$os-$arch" "$install_dir"
+    write_installed_version "lazygit" "$lazygit_tag"
 }
 
 # gh supports multiple accounts per host since 2.40.0.
@@ -1102,12 +847,22 @@ install_gh() {
     archive_base="gh_${gh_version}_linux_${arch}"
     extract_path="$HOME/.local/share"
     install_dir="$extract_path/$archive_base"
-    download_path="/tmp/$archive_base.tar.gz"
     url="https://github.com/cli/cli/releases/download/$gh_tag/$archive_base.tar.gz"
 
-    run rm -rf "$install_dir"
-    download_and_extract_archive "$url" "$download_path" "$extract_path" "gz"
-    run ln -sf "$install_dir/bin/gh" "$HOME/.local/bin/gh"
+    ensure_local_dirs
+    staging_dir="$(mktemp -d "$extract_path/.gh-stage.XXXXXX")"
+    if ! download_and_extract_archive "$url" "$staging_dir" "gz" || [ ! -x "$staging_dir/$archive_base/bin/gh" ]; then
+        rm -rf "$staging_dir"
+        echo "Failed to stage gh $gh_tag" >&2
+        return 1
+    fi
+
+    rm -rf "$install_dir"
+    mv "$staging_dir/$archive_base" "$install_dir"
+    rm -rf "$staging_dir"
+
+    ln -sf "$install_dir/bin/gh" "$HOME/.local/bin/gh"
+    cleanup_matching_dirs "$extract_path" "gh_*_linux_$arch" "$install_dir"
     write_installed_version "gh" "$gh_tag"
 }
 
@@ -1117,7 +872,10 @@ configure_gh_git_credentials() {
         return
     fi
 
-    gh_bin=$(command -v gh)
+    if ! gh_bin=$(command -v gh); then
+        echo "gh not found in PATH; skipping git credential helper setup" >&2
+        return 1
+    fi
 
     # Same as `gh auth setup-git`, but works before `gh auth login` has run.
     for host in github.com gist.github.com; do
@@ -1237,10 +995,51 @@ cleanup_binary_tools() {
         cleanup_matching_dirs "$HOME/.local/share" "hunkdiff-*-$os-$arch" "$keep_dir"
         run rm -rf "$HOME/.local/share/hunkdiff-$os-$arch"
     fi
+
+    arch=$(get_lazygit_arch)
+    os=$(get_lazygit_os)
+
+    if [ "$arch" != "unsupported" ] && [ "$os" != "unsupported" ]; then
+        lazygit_version=$(installed_version "lazygit")
+        keep_dir=""
+
+        if [ -n "$lazygit_version" ]; then
+            keep_dir="$HOME/.local/share/lazygit-$lazygit_version-$os-$arch"
+        fi
+
+        cleanup_matching_dirs "$HOME/.local/share" "lazygit-*-$os-$arch" "$keep_dir"
+    fi
+
+    if ! is_macos; then
+        arch=$(get_gh_arch)
+        os=$(get_os)
+
+        if [ "$arch" != "unsupported" ] && [ "$os" = "linux" ]; then
+            gh_tag=$(installed_version "gh")
+            keep_dir=""
+
+            if [ -n "$gh_tag" ]; then
+                keep_dir="$HOME/.local/share/gh_${gh_tag#v}_linux_$arch"
+            fi
+
+            cleanup_matching_dirs "$HOME/.local/share" "gh_*_linux_$arch" "$keep_dir"
+        fi
+    fi
+}
+
+resolve_tuckr() {
+    if command -v tuckr >/dev/null 2>&1; then
+        command -v tuckr
+    elif [ -x "$HOME/.cargo/bin/tuckr" ]; then
+        echo "$HOME/.cargo/bin/tuckr"
+    else
+        echo "tuckr is not installed. Run './environment.sh install' first." >&2
+        return 1
+    fi
 }
 
 sync_dotfiles() {
-    groups=(neovim helix scripts shell starship zellij)
+    groups=(helix shell starship)
 
     if is_macos; then
         groups+=(ghostty)
@@ -1251,30 +1050,43 @@ sync_dotfiles() {
         return
     fi
 
+    tuckr_bin="$(resolve_tuckr)"
+
     echo "Syncing dotfiles with Tuckr: ${groups[*]}"
-    "$HOME/.cargo/bin/tuckr" add -fy "${groups[@]}"
+    ensure_dotfile_target_dirs
+    "$tuckr_bin" add -fy "${groups[@]}"
 }
 
 add_to_path() {
     echo "Configuring shell integration for $SHELL"
 
     path_line='export PATH="$HOME/.local/bin:$PATH"'
-    cargo_line='source $HOME/.cargo/env'
+    cargo_line='[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"'
 
     case "$SHELL" in
         */bash)
+            if is_managed_by_dotfiles "$HOME/.bashrc"; then
+                echo "$HOME/.bashrc is managed by dotfiles; skipping append"
+                return
+            fi
             append_line_once "$HOME/.bashrc" "$path_line"
             append_line_once "$HOME/.bashrc" "$cargo_line"
-            append_line_once "$HOME/.bashrc" 'eval "$(starship init bash)"'
-            append_line_once "$HOME/.bashrc" 'eval "$(zoxide init bash)"'
-            append_line_once "$HOME/.bashrc" 'eval "$(worktree-bin init bash)"'
+            append_line_once "$HOME/.bashrc" 'command -v starship >/dev/null 2>&1 && eval "$(starship init bash)"'
+            append_line_once "$HOME/.bashrc" 'command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init bash)"'
+            append_line_once "$HOME/.bashrc" 'command -v worktree-bin >/dev/null 2>&1 && eval "$(worktree-bin init bash)"'
+            append_line_once "$HOME/.bashrc" 'export NVM_DIR="$HOME/.nvm"'
+            append_line_once "$HOME/.bashrc" '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'
             ;;
         */zsh)
+            if is_managed_by_dotfiles "$HOME/.zshrc"; then
+                echo "$HOME/.zshrc is managed by dotfiles; skipping append"
+                return
+            fi
             append_line_once "$HOME/.zshrc" "$path_line"
             append_line_once "$HOME/.zshrc" "$cargo_line"
-            append_line_once "$HOME/.zshrc" 'eval "$(starship init zsh)"'
-            append_line_once "$HOME/.zshrc" 'eval "$(zoxide init zsh)"'
-            append_line_once "$HOME/.zshrc" 'eval "$(worktree-bin init zsh)"'
+            append_line_once "$HOME/.zshrc" 'command -v starship >/dev/null 2>&1 && eval "$(starship init zsh)"'
+            append_line_once "$HOME/.zshrc" 'command -v zoxide >/dev/null 2>&1 && eval "$(zoxide init zsh)"'
+            append_line_once "$HOME/.zshrc" 'command -v worktree-bin >/dev/null 2>&1 && eval "$(worktree-bin init zsh)"'
             append_line_once "$HOME/.zshrc" 'export NVM_DIR="$HOME/.nvm"'
             append_line_once "$HOME/.zshrc" '[ -s "$NVM_DIR/nvm.sh" ] && . "$NVM_DIR/nvm.sh"'
             ;;
@@ -1291,14 +1103,7 @@ add_to_path() {
     esac
 }
 
-install_base_environment() {
-    install_or_update_uv
-    install_or_update_rust_toolchain
-    install_or_update_rust_programs
-    install_or_update_starship
-}
-
-update_base_environment() {
+install_or_update_base_environment() {
     install_or_update_uv
     install_or_update_rust_toolchain
     install_or_update_rust_programs
@@ -1306,9 +1111,9 @@ update_base_environment() {
 }
 
 install_or_update_binary_tools() {
-    install_or_update_neovim
     install_or_update_helix
     install_or_update_hunkdiff
+    install_or_update_lazygit
 }
 
 install_or_update_dev_tools() {
@@ -1334,32 +1139,23 @@ main() {
     parse_args "$@"
 
     case "$MODE" in
-        install)
-            install_base_environment
+        install|update)
+            install_or_update_base_environment
             install_or_update_binary_tools
             install_or_update_dev_tools
             install_or_update_macos_apps
             apply_theme "$(current_theme)"
             sync_dotfiles
             add_to_path
-            ;;
-        update)
-            update_base_environment
-            install_or_update_binary_tools
-            install_or_update_dev_tools
-            install_or_update_macos_apps
-            apply_theme "$(current_theme)"
-            sync_dotfiles
-            add_to_path
-            ;;
-        update-neovim)
-            install_or_update_neovim
             ;;
         update-helix)
             install_or_update_helix
             ;;
         update-hunkdiff)
             install_or_update_hunkdiff
+            ;;
+        update-lazygit)
+            install_or_update_lazygit
             ;;
         update-ghostty)
             install_or_update_ghostty

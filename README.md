@@ -1,6 +1,6 @@
 # My personal dotfiles
 
-These are the configs for my programs: neovim, helix, zellij, starship, uv, hunkdiff, Ghostty, cmux, worktree, ...
+These are the configs for my programs: helix, starship, uv, hunkdiff, lazygit, Ghostty, cmux, worktree, ...
 
 The shared UI theme is managed by `environment.sh`. The default is Catppuccin Mocha.
 
@@ -13,13 +13,17 @@ git clone https://github.com/noctrog/dotfiles .dotfiles
 cd .dotfiles && ./environment.sh
 ```
 
-The installation sets up Rust, installs the CLI tools, downloads the latest Neovim, Helix, and hunkdiff binaries for the current platform, installs herdr, Claude Code, nvm with the latest Node.js LTS, and the Codex CLI (through npm), installs `gh` if it is missing and configures git to use it as the GitHub credential helper, and links the dotfiles with Tuckr. On macOS, it also installs Ghostty and cmux with Homebrew. It might take a few minutes.
+The installation sets up Rust, installs the CLI tools, downloads the latest Helix, hunkdiff, and lazygit binaries for the current platform, installs herdr, Claude Code, nvm with the latest Node.js LTS, and the Codex CLI (through npm), installs `gh` if it is missing and configures git to use it as the GitHub credential helper, and links the dotfiles with Tuckr. On macOS, it also installs Ghostty and cmux with Homebrew. It might take a few minutes.
 
 You can also run the install mode explicitly:
 
 ```bash
 ./environment.sh install
 ```
+
+## Shell overrides
+
+`.bashrc` and `.zshrc` are symlinked directly from `Configs/shell/` and kept machine-independent. Put machine-specific paths or tool initializers (such as Homebrew SDKs or local CLI tools) in `~/.bashrc.local` or `~/.zshrc.local`; both files are sourced automatically when present.
 
 ## Updating
 
@@ -29,14 +33,14 @@ To update the installed tools later, run:
 cd .dotfiles && ./environment.sh update
 ```
 
-The update mode refreshes Rust, cargo-installed tools, Starship, Neovim stable, the latest Helix release, the latest hunkdiff release, herdr, Claude Code, nvm, Node.js LTS, and the Codex CLI. On macOS, it also upgrades the Ghostty and cmux Homebrew casks.
+The update mode refreshes Rust, cargo-installed tools, Starship, the latest Helix release, the latest hunkdiff release, the latest lazygit release, herdr, Claude Code, nvm, Node.js LTS, and the Codex CLI. On macOS, it also upgrades the Ghostty and cmux Homebrew casks.
 
 Individual binary tools can be updated separately:
 
 ```bash
-./environment.sh update-neovim
 ./environment.sh update-helix
 ./environment.sh update-hunkdiff
+./environment.sh update-lazygit
 ./environment.sh update-ghostty
 ./environment.sh update-cmux
 ```
@@ -45,7 +49,7 @@ Ghostty and cmux are macOS-only in this script. cmux uses the `manaflow-ai/cmux`
 
 ## Themes
 
-Set a shared theme across Ghostty, cmux, Helix, Neovim, Zellij, Starship, and Zathura:
+Set a shared theme across Ghostty, cmux, Helix, and Starship:
 
 ```bash
 ./environment.sh theme catppuccin-mocha
@@ -67,7 +71,7 @@ Preview an install or update without changing files:
 ./environment.sh update --dry-run
 ```
 
-Remove old extracted Helix and hunkdiff versions while keeping the recorded current versions:
+Remove old extracted Helix, hunkdiff, lazygit, and Linux `gh` versions while keeping the recorded current versions:
 
 ```bash
 ./environment.sh cleanup
