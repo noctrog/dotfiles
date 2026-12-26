@@ -52,9 +52,10 @@ The `ai` group is enabled by default in `install` and `update`. You can opt out 
 
 ## Local overrides
 
-`.bashrc`, `.zshrc`, and `.gitconfig` are symlinked directly from `Configs/` and kept machine-independent:
+`.bashrc`, `.zshrc`, `.gitconfig`, and `~/.config/git/ignore` are symlinked directly from `Configs/` and kept machine-independent:
 - Put machine-specific shell paths or initializers in `~/.bashrc.local` or `~/.zshrc.local` (sourced automatically when present).
 - Put personal git identity (`[user]`) and machine-specific git settings/credentials in `~/.gitconfig.local` (included automatically by `.gitconfig`).
+- Global git ignores (`.DS_Store`, swap files, `.direnv/`) live in `Configs/git/.config/git/ignore`.
 
 ## Updating
 
@@ -98,6 +99,13 @@ Supported themes:
 The current theme is recorded in `.theme`, so future `install` and `update` runs keep using the selected theme.
 
 ## Other commands
+
+Check installed tools, dotfile symlinks, and agent rules/skills (respects `--without-ai`):
+
+```bash
+./environment.sh doctor
+./environment.sh doctor --without-ai
+```
 
 Preview an install or update without changing files:
 

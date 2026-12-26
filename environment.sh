@@ -17,7 +17,7 @@ UV_TOOLS=(ruff ty)
 
 usage() {
     cat <<EOF
-Usage: $0 [install|update|install-ai|update-ai|sync-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme|theme-list|cleanup] [theme-name] [--with-ai|--without-ai|--no-ai] [--dry-run]
+Usage: $0 [install|update|install-ai|update-ai|sync-ai|doctor|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme|theme-list|cleanup] [theme-name] [--with-ai|--without-ai|--no-ai] [--dry-run]
 
 Commands:
   install          Install the full development environment. This is the default.
@@ -25,6 +25,7 @@ Commands:
   install-ai       Install only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo, skills/rules).
   update-ai        Update only the AI tools group (nvm/npm, Claude Code, Codex, agy, Paseo, skills/rules).
   sync-ai          Sync curated agent skills and global rules to Claude Code, Codex, and agy.
+  doctor           Verify installed tools, dotfile symlinks, and agent customizations.
   update-helix     Update only Helix.
   update-hunkdiff  Update only hunkdiff.
   update-lazygit   Update only lazygit.
@@ -71,7 +72,7 @@ parse_args() {
                 usage
                 exit 0
                 ;;
-            install|update|install-ai|update-ai|sync-ai|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme-list|cleanup)
+            install|update|install-ai|update-ai|sync-ai|doctor|update-helix|update-hunkdiff|update-lazygit|update-fzf|update-jq|update-direnv|update-ghostty|theme-list|cleanup)
                 if [ "$mode_set" -eq 1 ]; then
                     usage
                     exit 1
@@ -123,7 +124,7 @@ ensure_local_dirs() {
 }
 
 ensure_dotfile_target_dirs() {
-    run mkdir -p "$HOME/.config" "$HOME/.local/bin"
+    run mkdir -p "$HOME/.config" "$HOME/.config/git" "$HOME/.local/bin"
 }
 
 is_managed_by_dotfiles() {
@@ -450,6 +451,7 @@ cleanup_matching_dirs() {
     pattern="$2"
     keep_dir="${3:-}"
 
+    # shellcheck disable=SC2231
     for dir in "$base_dir"/$pattern; do
         [ -e "$dir" ] || continue
         [ -d "$dir" ] || continue
@@ -642,6 +644,7 @@ install_or_update_rust_toolchain() {
         curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
     fi
 
+    # shellcheck source=/dev/null
     . "$HOME/.cargo/env"
 }
 
@@ -672,6 +675,7 @@ install_or_update_rust_programs() {
         return
     fi
 
+    # shellcheck source=/dev/null
     . "$HOME/.cargo/env"
 
     install_or_update_cargo_binstall
@@ -1061,6 +1065,7 @@ configure_gh_git_credentials() {
 with_nvm() {
     set +u
     export NVM_DIR="$HOME/.nvm"
+    # shellcheck source=/dev/null
     . "$NVM_DIR/nvm.sh"
     "$@"
     set -u
@@ -1468,6 +1473,149 @@ install_or_update_macos_apps() {
     install_or_update_ghostty
 }
 
+doctor_check_cmd() {
+    name="$1"
+    if resolved=$(command -v "$name" 2>/dev/null); then
+        printf '[ok]   %-20s %s\n' "$name" "$resolved"
+        DOCTOR_OK=$((DOCTOR_OK + 1))
+    else
+        printf '[miss] %-20s not found in PATH\n' "$name"
+        DOCTOR_MISSING=$((DOCTOR_MISSING + 1))
+    fi
+}
+
+doctor_check_link() {
+    path="$1"
+    expected_prefix="$2"
+
+    if [ ! -e "$path" ]; then
+        if [ -L "$path" ]; then
+            printf '[miss] %-44s broken symlink -> %s\n' "$path" "$(readlink "$path" 2>/dev/null || echo '?')"
+        else
+            printf '[miss] %-44s missing\n' "$path"
+        fi
+        DOCTOR_MISSING=$((DOCTOR_MISSING + 1))
+        return
+    fi
+
+    if [ -L "$path" ]; then
+        dest=$(readlink "$path")
+        case "$dest" in
+            "$expected_prefix"*)
+                printf '[ok]   %-44s -> %s\n' "$path" "$dest"
+                DOCTOR_OK=$((DOCTOR_OK + 1))
+                return
+                ;;
+        esac
+    fi
+
+    # Accept files inside a symlinked parent directory (e.g. ~/.config/helix -> dotfiles/.../helix).
+    parent_dir=$(dirname "$path")
+    if [ -L "$parent_dir" ]; then
+        parent_dest=$(readlink "$parent_dir")
+        case "$parent_dest" in
+            "$expected_prefix"*)
+                printf '[ok]   %-44s (via %s)\n' "$path" "$parent_dir"
+                DOCTOR_OK=$((DOCTOR_OK + 1))
+                return
+                ;;
+        esac
+    fi
+
+    printf '[warn] %-44s exists, not linked to dotfiles\n' "$path"
+    DOCTOR_MISSING=$((DOCTOR_MISSING + 1))
+}
+
+run_doctor() {
+    DOCTOR_OK=0
+    DOCTOR_MISSING=0
+
+    if [ -s "$HOME/.nvm/nvm.sh" ]; then
+        set +u
+        export NVM_DIR="$HOME/.nvm"
+        # shellcheck source=/dev/null
+        . "$NVM_DIR/nvm.sh" >/dev/null 2>&1 || true
+        set -u
+    fi
+
+    echo "=== Core CLI tools ==="
+    for cmd in uv ruff ty cargo cargo-binstall tuckr starship hx hunk lazygit fzf jq direnv rg fd bat delta dust zoxide worktree-bin gh; do
+        doctor_check_cmd "$cmd"
+    done
+
+    if is_macos; then
+        echo ""
+        echo "=== macOS apps ==="
+        if [ -d "/Applications/Ghostty.app" ] || command -v ghostty >/dev/null 2>&1; then
+            printf '[ok]   %-20s installed\n' "ghostty"
+            DOCTOR_OK=$((DOCTOR_OK + 1))
+        else
+            printf '[miss] %-20s not found\n' "ghostty"
+            DOCTOR_MISSING=$((DOCTOR_MISSING + 1))
+        fi
+    fi
+
+    if [ "$WITH_AI" -eq 1 ]; then
+        echo ""
+        echo "=== AI tools ==="
+        if [ -s "$HOME/.nvm/nvm.sh" ]; then
+            printf '[ok]   %-20s %s\n' "nvm" "$HOME/.nvm/nvm.sh"
+            DOCTOR_OK=$((DOCTOR_OK + 1))
+        else
+            printf '[miss] %-20s %s not found\n' "nvm" "$HOME/.nvm/nvm.sh"
+            DOCTOR_MISSING=$((DOCTOR_MISSING + 1))
+        fi
+
+        for cmd in claude codex agy paseo; do
+            doctor_check_cmd "$cmd"
+        done
+    fi
+
+    echo ""
+    echo "=== Dotfile symlinks ==="
+    for dotfile in \
+        "$HOME/.gitconfig" \
+        "$HOME/.config/git/ignore" \
+        "$HOME/.config/helix/config.toml" \
+        "$HOME/.config/helix/languages.toml" \
+        "$HOME/.config/starship.toml" \
+        "$HOME/.bashrc" \
+        "$HOME/.zshrc" \
+        "$HOME/.config/shell/functions.sh"
+    do
+        doctor_check_link "$dotfile" "$DOTFILES_DIR/Configs/"
+    done
+
+    if is_macos; then
+        doctor_check_link "$HOME/.config/ghostty/config" "$DOTFILES_DIR/Configs/"
+    fi
+
+    if [ "$WITH_AI" -eq 1 ]; then
+        echo ""
+        echo "=== Agent rules & skills ==="
+        for rules_link in \
+            "$HOME/.claude/CLAUDE.md" \
+            "$HOME/.codex/AGENTS.md" \
+            "$HOME/.gemini/config/AGENTS.md"
+        do
+            doctor_check_link "$rules_link" "$DOTFILES_DIR/Agents/"
+        done
+
+        for skill_dir in "$DOTFILES_DIR/Agents/skills"/*; do
+            [ -d "$skill_dir" ] || continue
+            [ -f "$skill_dir/SKILL.md" ] || continue
+            skill_name="$(basename "$skill_dir")"
+            for target_dir in "$HOME/.agents/skills" "$HOME/.claude/skills" "$HOME/.gemini/config/skills"; do
+                doctor_check_link "$target_dir/$skill_name" "$DOTFILES_DIR/Agents/skills/"
+            done
+        done
+    fi
+
+    echo ""
+    echo "Doctor summary: $DOCTOR_OK ok, $DOCTOR_MISSING missing/unlinked"
+    [ "$DOCTOR_MISSING" -eq 0 ]
+}
+
 main() {
     parse_args "$@"
 
@@ -1491,6 +1639,9 @@ main() {
             ;;
         sync-ai)
             sync_agent_customizations
+            ;;
+        doctor)
+            run_doctor
             ;;
         update-helix)
             install_or_update_helix

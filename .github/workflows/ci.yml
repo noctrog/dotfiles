@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  lint-and-dry-run:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check bash syntax
+        run: |
+          bash -n environment.sh
+          bash -n Configs/shell/.bashrc
+          bash -n Configs/shell/.config/shell/functions.sh
+
+      - name: Check zsh syntax
+        run: |
+          if ! command -v zsh >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y zsh
+          fi
+          zsh -n Configs/shell/.zshrc
+          zsh -n Configs/shell/.config/shell/functions.sh
+
+      - name: Run shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          shellcheck -S warning environment.sh
+          shellcheck -S warning --shell=bash Configs/shell/.bashrc Configs/shell/.config/shell/functions.sh
+
+      - name: Validate skill frontmatter
+        run: |
+          for skill_dir in Agents/skills/*; do
+            [ -d "$skill_dir" ] || continue
+            skill_name="$(basename "$skill_dir")"
+            skill_file="$skill_dir/SKILL.md"
+            test -f "$skill_file"
+            grep -Eq "^name: ${skill_name}$" "$skill_file"
+            grep -Eq "^description:" "$skill_file"
+          done
+
+      - name: Dry-run environment.sh modes
+        run: |
+          ./environment.sh --help
+          ./environment.sh theme-list
+          ./environment.sh install --dry-run
+          ./environment.sh install --without-ai --dry-run
+          ./environment.sh install-ai --dry-run
+          ./environment.sh sync-ai --dry-run
+          ./environment.sh cleanup --dry-run
